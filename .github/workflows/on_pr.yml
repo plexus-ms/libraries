@@ -1,6 +1,6 @@
 name: on_pr
 
-# Generated from plexus-ms/template-repo-turbo: edit the template, never this file.
+# Generated from plexus-ms/tooling, templates/repo-turbo: edit the template, never this file.
 # A package repo's pull-request mount, check and the changeset guard (§ 5 PLX-Delivery).
 
 on:
@@ -15,7 +15,7 @@ concurrency:
 
 jobs:
   check:
-    uses: plexus-ms/tooling/.github/workflows/_check.yml@0.131.0
+    uses: plexus-ms/tooling/.github/workflows/_check.yml@0.132.0
     with:
       strategy: ${{ vars.CI_STRATEGY || 'github' }}
       tasks: verify
@@ -35,7 +35,7 @@ jobs:
 
   changeset:
     if: ${{ startsWith(github.head_ref, 'renovate/') }}
-    uses: plexus-ms/tooling/.github/workflows/_changeset.yml@0.131.0
+    uses: plexus-ms/tooling/.github/workflows/_changeset.yml@0.132.0
     with:
       gh-client-id: ${{ vars.GH_CLIENT_ID }}
       strategy: ${{ vars.CI_STRATEGY || 'github' }}
