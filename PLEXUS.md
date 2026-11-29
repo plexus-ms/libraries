@@ -1,6 +1,6 @@
 ---
-version: 0.132.0
-templates: [repo-turbo]
+version: 0.133.0
+templates: [repo-turbo, updates]
 ci_strategy: github
 package_registry: npm
 pr_reviewers: davidjalbers
