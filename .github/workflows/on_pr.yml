@@ -32,3 +32,13 @@ jobs:
       - uses: jdx/mise-action@v5
       - run: pnpm install --frozen-lockfile
       - run: pnpm exec changeset status --since=origin/main
+
+  changeset:
+    if: ${{ startsWith(github.head_ref, 'renovate/') }}
+    uses: plexus-ms/tooling/.github/workflows/_changeset.yml@0.133.0
+    with:
+      gh-client-id: ${{ vars.GH_CLIENT_ID }}
+      strategy: ${{ vars.CI_STRATEGY || 'github' }}
+    secrets:
+      gh-private-key: ${{ secrets.GH_PRIVATE_KEY }}
+      op-service-account-token: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
