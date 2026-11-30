@@ -7,7 +7,7 @@
 // machine, and without fsync, since the data lives for one run. The caller's
 // settings, such as max_connections for many test workers, go into its
 // postgresql.conf; the port, the address and the socket directory are the
-// package's. It starts the server with pg_ctl on a free port on 127.0.0.1,
+// package's, and a caller's setting of them is refused. It starts the server with pg_ctl on a free port on 127.0.0.1,
 // its socket in that directory, and returns the URL of the `postgres`
 // database. stop() shuts the server down at once and removes the directory.
 // A start that fails removes the directory too, and its error carries the end
@@ -95,6 +95,7 @@ export interface Postgres {
 export async function startPostgres(options: StartOptions): Promise<Postgres> {
   if (process.env[SUPERVISOR] !== undefined) throw new Error(BUNDLED);
   const file = ownFile();
+  const settings = checkSettings(options.settings ?? {});
   const bin = findInstall(options.major);
   const owner = process.getuid?.() === 0 ? await unprivilegedUser() : undefined;
   const postgres = path.join(bin, 'postgres');
@@ -118,7 +119,7 @@ export async function startPostgres(options: StartOptions): Promise<Postgres> {
     );
   }
   const supervisor = spawn(process.execPath, [file, '--supervise'], {
-    env: { ...process.env, [SUPERVISOR]: JSON.stringify({ bin, owner, settings: options.settings ?? {} }) },
+    env: { ...process.env, [SUPERVISOR]: JSON.stringify({ bin, owner, settings }) },
     detached: true,
     stdio: ['pipe', 'pipe', 'ignore'],
   });
@@ -368,16 +369,27 @@ function isExecutable(file: string): boolean {
 
 type Settings = Record<string, string | number>;
 
+// The settings the package writes itself, which a caller cannot change.
+const OWN_SETTINGS = ['port', 'listen_addresses', 'unix_socket_directories'];
+
+// Refuses a caller's setting that the package sets itself, a name that is no
+// parameter's, and a value that is not a string or a number on one line.
+function checkSettings(settings: Record<string, unknown>): Settings {
+  for (const [name, value] of Object.entries(settings)) {
+    if (OWN_SETTINGS.includes(name)) throw new Error(`The setting ${name} is the package's own`);
+    if (!/^[a-z_][a-z0-9_.]*$/i.test(name)) throw new Error(`Not a server setting: ${name}`);
+    if (!(typeof value === 'string' || typeof value === 'number') || /[\r\n]/.test(String(value))) {
+      throw new Error(`The setting ${name} needs a string or a number on one line, not ${JSON.stringify(value)}`);
+    }
+  }
+  return settings as Settings;
+}
+
 // Lines for postgresql.conf, where a later line wins over the defaults above
 // it: no shell and no command line sees a value.
 function configuration(settings: Settings): string {
   return Object.entries(settings)
-    .map(([name, value]) => {
-      if (!/^[a-z_][a-z0-9_.]*$/i.test(name) || /[\r\n]/.test(String(value))) {
-        throw new Error(`Not a server setting: ${name} = ${value}`);
-      }
-      return `${name} = '${String(value).replaceAll("'", "''")}'\n`;
-    })
+    .map(([name, value]) => `${name} = '${String(value).replaceAll("'", "''")}'\n`)
     .join('');
 }
 
