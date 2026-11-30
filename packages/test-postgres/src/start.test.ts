@@ -35,3 +35,13 @@ test('the cluster is UTF-8 with the builtin C.UTF-8 locale, the same on every ma
     await server.stop();
   }
 });
+
+test('settings are passed to the server', async () => {
+  const server = await startPostgres({ major: askedMajor(), settings: { max_connections: 250, cluster_name: "it's" } });
+  try {
+    assert.equal(await query(server.url, 'show max_connections'), '250');
+    assert.equal(await query(server.url, 'show cluster_name'), "it's");
+  } finally {
+    await server.stop();
+  }
+});
