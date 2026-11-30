@@ -1,0 +1,10 @@
+{
+  "$schema": "https://turborepo.com/schema.json",
+  "extends": ["//"],
+  "tasks": {
+    "test": {
+      "env": ["$TURBO_EXTENDS$", "POSTGRES_MAJOR"],
+      "passThroughEnv": ["$TURBO_EXTENDS$", "HOME", "DOCKER_HOST", "DOCKER_CONTEXT"]
+    }
+  }
+}

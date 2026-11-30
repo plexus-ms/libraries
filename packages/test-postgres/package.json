@@ -1,0 +1,36 @@
+{
+  "name": "@plexus-ms/test-postgres",
+  "version": "0.0.0",
+  "description": "A throwaway PostgreSQL server for tests, from the binary on the PATH",
+  "license": "GPL-3.0-or-later",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "types": "./dist/index.d.ts",
+  "files": [
+    "dist"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/plexus-ms/libraries.git",
+    "directory": "packages/test-postgres"
+  },
+  "publishConfig": {
+    "registry": "https://registry.npmjs.org",
+    "access": "public"
+  },
+  "scripts": {
+    "build": "tsc",
+    "check": "tsc --noEmit",
+    "test": "node --test",
+    "prepack": "tsc"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.4",
+    "typescript": "catalog:"
+  }
+}
