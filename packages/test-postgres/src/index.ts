@@ -9,6 +9,16 @@
 // directory, and returns the URL of the `postgres` database. stop() shuts the
 // server down at once and removes the directory.
 //
+// The cluster belongs to a supervisor, this file run as a detached Node
+// process, and not to the caller: the supervisor starts the cluster, reports
+// its URL on its stdout, and waits for the end of its stdin, whose other end
+// the caller holds. stop() closes that end; so does the kernel when the
+// caller exits or is killed, SIGKILL included, which no exit handler sees.
+// Either way the supervisor shuts the server down and removes the directory.
+// It runs in a session of its own, so that a Ctrl-C meant for the tests does
+// not take it down before it has cleaned up. The caller may exit without
+// calling stop(): nothing of the server keeps its event loop alive.
+//
 // createDatabase() makes a database of its own for each caller, so that test
 // files running in parallel share no state: an empty one, or a copy of a
 // template, such as a database the run migrated once, which PostgreSQL makes
@@ -33,11 +43,14 @@
 
 import { type SpawnOptions, spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
+import { once } from 'node:events';
 import { accessSync, constants } from 'node:fs';
 import { appendFile, mkdtemp, rm } from 'node:fs/promises';
-import { createServer } from 'node:net';
+import { createServer, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { createInterface } from 'node:readline';
+import { fileURLToPath } from 'node:url';
 
 export interface StartOptions {
   /** The major version the server must have, as in 18. */
@@ -59,6 +72,80 @@ export async function startPostgres(options: StartOptions): Promise<Postgres> {
       `The server on the PATH is PostgreSQL ${version} (${bin}), but ${options.major} was asked for. ${pin(options.major)}`,
     );
   }
+  const supervisor = spawn(process.execPath, [fileURLToPath(import.meta.url), SUPERVISE, bin], {
+    detached: true,
+    stdio: ['pipe', 'pipe', 'ignore'],
+  });
+  const reports = createInterface({ input: supervisor.stdout })[Symbol.asyncIterator]();
+  const exited = once(supervisor, 'exit');
+  const next = async (): Promise<Report> => {
+    const line = await reports.next();
+    if (line.done) {
+      const [code, signal] = await exited;
+      return { error: `The supervisor of the server exited with ${signal ?? code} before it reported` };
+    }
+    return JSON.parse(line.value) as Report;
+  };
+  const ready = await next();
+  if (!('url' in ready)) throw new Error('error' in ready ? ready.error : 'The supervisor reported no URL');
+  // The supervisor lives on its own now: this process may exit without
+  // waiting for it, and the end of its stdin, however it comes, stops it.
+  const pipes = [supervisor.stdin, supervisor.stdout] as Socket[];
+  supervisor.unref();
+  for (const pipe of pipes) pipe.unref();
+  let stopped: Promise<void> | undefined;
+  return {
+    url: ready.url,
+    stop() {
+      stopped ??= (async () => {
+        supervisor.ref();
+        for (const pipe of pipes) pipe.ref();
+        supervisor.stdin.end();
+        const [report] = await Promise.all([next(), exited]);
+        if ('error' in report) throw new Error(report.error);
+      })();
+      return stopped;
+    },
+  };
+}
+
+// What the supervisor writes to its stdout, one JSON line each: the server's
+// URL once it runs, and whether it stopped.
+type Report = { url: string } | { stopped: true } | { error: string };
+
+const SUPERVISE = '--supervise';
+
+// The supervisor: this file run on its own with SUPERVISE and the install's
+// directory. It starts the cluster and reports its URL, then waits for the
+// end of its stdin, and stops the cluster and removes its directory.
+async function supervise(bin: string) {
+  process.stdout.on('error', () => {});
+  const report = (line: Report) => process.stdout.write(`${JSON.stringify(line)}\n`);
+  let cluster: Cluster;
+  try {
+    cluster = await startCluster(bin);
+  } catch (error) {
+    report({ error: error instanceof Error ? error.message : String(error) });
+    process.exitCode = 1;
+    return;
+  }
+  report({ url: cluster.url });
+  for await (const _ of process.stdin);
+  try {
+    await cluster.stop();
+    report({ stopped: true });
+  } catch (error) {
+    report({ error: error instanceof Error ? error.message : String(error) });
+    process.exitCode = 1;
+  }
+}
+
+interface Cluster {
+  url: string;
+  stop(): Promise<void>;
+}
+
+async function startCluster(bin: string): Promise<Cluster> {
   const dir = await mkdtemp(path.join(tmpdir(), 'test-postgres-'));
   const data = path.join(dir, 'data');
   const pgCtl = path.join(bin, 'pg_ctl');
@@ -220,4 +307,8 @@ function run(file: string, args: string[], options: SpawnOptions = {}): Promise<
       code === 0 ? resolve(stdout) : reject(new Error(`${path.basename(file)} exited with ${code}: ${stderr.trim()}`)),
     );
   });
+}
+
+if (process.argv[2] === SUPERVISE && process.argv[1] === fileURLToPath(import.meta.url)) {
+  void supervise(process.argv[3] ?? '');
 }
