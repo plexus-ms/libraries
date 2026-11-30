@@ -4,6 +4,7 @@
   "commit": false,
   "access": "public",
   "baseBranch": "main",
+  "format": false,
   "updateInternalDependencies": "patch",
   "fixed": [],
   "linked": [],
