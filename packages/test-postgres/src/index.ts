@@ -21,6 +21,13 @@
 // not take it down before it has cleaned up. The caller may exit without
 // calling stop(): nothing of the server keeps its event loop alive.
 //
+// So the package must stay a file of its own, external to any bundle: a
+// bundle that holds the caller's code too would run the caller again as the
+// supervisor. It refuses to start when its file is not the package's own (the
+// nearest package.json names another package). The supervisor is marked by
+// the environment variable PLEXUS_TEST_POSTGRES_SUPERVISOR, which the package
+// sets on it, and not by its command line, which a bundle may change.
+//
 // createDatabase() makes a database of its own for each caller, so that test
 // files running in parallel share no state: an empty one, or a copy of a
 // template, such as a database the run migrated once, which PostgreSQL makes
@@ -57,7 +64,7 @@
 import { type SpawnOptions, spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { once } from 'node:events';
-import { accessSync, constants } from 'node:fs';
+import { accessSync, constants, readFileSync } from 'node:fs';
 import { appendFile, chown, mkdtemp, rm } from 'node:fs/promises';
 import { createServer, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -80,6 +87,7 @@ export interface Postgres {
 }
 
 export async function startPostgres(options: StartOptions): Promise<Postgres> {
+  const file = ownFile();
   const bin = findInstall(options.major);
   const owner = process.getuid?.() === 0 ? await unprivilegedUser() : undefined;
   const postgres = path.join(bin, 'postgres');
@@ -96,14 +104,11 @@ export async function startPostgres(options: StartOptions): Promise<Postgres> {
       `The server on the PATH is PostgreSQL ${version} (${bin}), but ${options.major} was asked for. ${pin(options.major)}`,
     );
   }
-  const supervisor = spawn(
-    process.execPath,
-    [fileURLToPath(import.meta.url), SUPERVISE, JSON.stringify({ bin, owner, settings: options.settings ?? {} })],
-    {
-      detached: true,
-      stdio: ['pipe', 'pipe', 'ignore'],
-    },
-  );
+  const supervisor = spawn(process.execPath, [file, '--supervise'], {
+    env: { ...process.env, [SUPERVISOR]: JSON.stringify({ bin, owner, settings: options.settings ?? {} }) },
+    detached: true,
+    stdio: ['pipe', 'pipe', 'ignore'],
+  });
   const reports = createInterface({ input: supervisor.stdout })[Symbol.asyncIterator]();
   const exited = once(supervisor, 'exit');
   const next = async (): Promise<Report> => {
@@ -141,10 +146,34 @@ export async function startPostgres(options: StartOptions): Promise<Postgres> {
 // URL once it runs, and whether it stopped.
 type Report = { url: string } | { stopped: true } | { error: string };
 
-const SUPERVISE = '--supervise';
+// The variable that marks the supervisor and carries what it needs: the
+// install's directory, the owner and the settings. `--supervise` on its
+// command line only names it in a process list.
+const SUPERVISOR = 'PLEXUS_TEST_POSTGRES_SUPERVISOR';
 
-// The supervisor: this file run on its own with SUPERVISE and the install's
-// directory and owner. It starts the cluster and reports its URL, then waits
+const BUNDLED =
+  '@plexus-ms/test-postgres cannot run bundled into another file, since it runs its own file as the supervisor of the server: keep it external to the bundle (for esbuild, --external:@plexus-ms/test-postgres).';
+
+// This file, when it is the package's own: the file whose nearest
+// package.json is this package's. A bundle that holds the caller's code too
+// would run the caller again as the supervisor, and each such supervisor
+// would start the next.
+function ownFile(): string {
+  const file = fileURLToPath(import.meta.url);
+  for (let dir = path.dirname(file); dir !== path.dirname(dir); dir = path.dirname(dir)) {
+    let manifest: string;
+    try {
+      manifest = readFileSync(path.join(dir, 'package.json'), 'utf8');
+    } catch {
+      continue;
+    }
+    if (JSON.parse(manifest).name === '@plexus-ms/test-postgres') return file;
+    break;
+  }
+  throw new Error(BUNDLED);
+}
+
+// The supervisor: this file run on its own, marked by SUPERVISOR. It starts the cluster and reports its URL, then waits
 // for the end of its stdin, and stops the cluster and removes its directory.
 async function supervise({ bin, owner, settings }: { bin: string; owner?: Owner; settings: Settings }) {
   process.stdout.on('error', () => {});
@@ -361,6 +390,5 @@ function run(file: string, args: string[], options: SpawnOptions = {}): Promise<
   });
 }
 
-if (process.argv[2] === SUPERVISE && process.argv[1] === fileURLToPath(import.meta.url)) {
-  void supervise(JSON.parse(process.argv[3] ?? '{}'));
-}
+const supervisorConfiguration = process.env[SUPERVISOR];
+if (supervisorConfiguration !== undefined) void supervise(JSON.parse(supervisorConfiguration));
