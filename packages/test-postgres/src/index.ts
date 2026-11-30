@@ -25,6 +25,11 @@
 // names the pin to add. It never falls back to a container, to a database
 // named by the environment (DATABASE_URL, the PG variables), or to an
 // emulation: a pass must be the same evidence on every machine.
+//
+// The caller names the major it expects, and a server of another major on
+// the PATH fails the start before anything is initialised, so that a test
+// never passes against a version nobody pinned. It needs PostgreSQL 17 or
+// later, the first with the builtin locale.
 
 import { type SpawnOptions, spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
@@ -48,6 +53,12 @@ export interface Postgres {
 
 export async function startPostgres(options: StartOptions): Promise<Postgres> {
   const bin = findInstall(options.major);
+  const version = (await run(path.join(bin, 'postgres'), ['--version'])).match(/\(PostgreSQL\) (\S+)/)?.[1];
+  if (Number.parseInt(version ?? '', 10) !== options.major) {
+    throw new Error(
+      `The server on the PATH is PostgreSQL ${version} (${bin}), but ${options.major} was asked for. ${pin(options.major)}`,
+    );
+  }
   const dir = await mkdtemp(path.join(tmpdir(), 'test-postgres-'));
   const data = path.join(dir, 'data');
   const pgCtl = path.join(bin, 'pg_ctl');
@@ -140,21 +151,25 @@ function sql(url: string, statement: string): Promise<string> {
 // the install beside it, or an error that names the pin to add.
 function findInstall(major?: number): string {
   const dirs = (process.env.PATH ?? '').split(path.delimiter).filter(Boolean);
-  const pin = `Pin a server in the repo's mise.toml, as "conda:postgresql" = "${major ?? '<major>'}.<minor>" under [tools], and run mise install.`;
   const dir = dirs.find((candidate) => isExecutable(path.join(candidate, 'initdb')));
   if (!dir) {
     const client = dirs.find((candidate) => isExecutable(path.join(candidate, 'psql')));
     const found = client ? `, and the psql in ${client} is a client-only install` : '';
-    throw new Error(`No PostgreSQL server on the PATH: no initdb${found}. ${pin}`);
+    throw new Error(`No PostgreSQL server on the PATH: no initdb${found}. ${pin(major)}`);
   }
   const missing = TOOLS.filter((tool) => !isExecutable(path.join(dir, tool)));
   if (missing.length > 0) {
-    throw new Error(`The PostgreSQL install in ${dir} has no ${missing.join(', ')} beside initdb. ${pin}`);
+    throw new Error(`The PostgreSQL install in ${dir} has no ${missing.join(', ')} beside initdb. ${pin(major)}`);
   }
   return dir;
 }
 
 const TOOLS = ['initdb', 'pg_ctl', 'postgres', 'psql'];
+
+function pin(major: number | undefined): string {
+  const version = `${major ?? '<major>'}.<minor>`;
+  return `Pin the server in the repo's mise.toml, as "conda:postgresql" = "${version}" under [tools], and run mise install.`;
+}
 
 function isExecutable(file: string): boolean {
   try {
