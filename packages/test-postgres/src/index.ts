@@ -26,7 +26,8 @@
 // supervisor. It refuses to start when its file is not the package's own (the
 // nearest package.json names another package). The supervisor is marked by
 // the environment variable PLEXUS_TEST_POSTGRES_SUPERVISOR, which the package
-// sets on it, and not by its command line, which a bundle may change.
+// sets on it, and not by its command line, which a bundle may change; a
+// process so marked refuses to start another server.
 //
 // createDatabase() makes a database of its own for each caller, so that test
 // files running in parallel share no state: an empty one, or a copy of a
@@ -87,6 +88,7 @@ export interface Postgres {
 }
 
 export async function startPostgres(options: StartOptions): Promise<Postgres> {
+  if (process.env[SUPERVISOR] !== undefined) throw new Error(BUNDLED);
   const file = ownFile();
   const bin = findInstall(options.major);
   const owner = process.getuid?.() === 0 ? await unprivilegedUser() : undefined;
