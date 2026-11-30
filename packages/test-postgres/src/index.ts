@@ -49,7 +49,8 @@
 // readable by nobody, which one under /root (mode 0700) is not; the start
 // then fails with a message that says so, as it does when there is no user
 // nobody. It never runs the server as root and never changes the
-// permissions of the install.
+// permissions of the install. No test covers this path; it is tried by hand
+// with src/fixtures/as-root.ts.
 
 import { type SpawnOptions, spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
