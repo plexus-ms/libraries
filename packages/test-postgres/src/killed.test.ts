@@ -6,7 +6,7 @@ import { rm } from 'node:fs/promises';
 import path from 'node:path';
 import { createInterface } from 'node:readline';
 import { test } from 'node:test';
-import { askedMajor, query } from './fixtures/psql.ts';
+import { askedMajor, query } from './fixtures/support.ts';
 
 // The processes whose command line names the data directory: the server's
 // postmaster, as pg_ctl starts it.

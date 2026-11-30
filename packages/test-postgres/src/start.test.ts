@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
-import { askedMajor, query } from './fixtures/psql.ts';
+import { askedMajor, query } from './fixtures/support.ts';
 import { startPostgres } from './index.ts';
 
 test('starts a server on a loopback port that answers, and stop() takes it down with its directory', async () => {

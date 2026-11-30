@@ -3,7 +3,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, test } from 'node:test';
-import { askedMajor } from './fixtures/psql.ts';
+import { askedMajor } from './fixtures/support.ts';
 import { startPostgres } from './index.ts';
 
 const originalPath = process.env.PATH;

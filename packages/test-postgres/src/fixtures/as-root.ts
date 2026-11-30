@@ -10,7 +10,7 @@ import { mkdtemp, rm, symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { createDatabase, startPostgres } from '../index.ts';
-import { askedMajor, query } from './psql.ts';
+import { askedMajor, query } from './support.ts';
 
 const major = askedMajor();
 const seen: Record<string, unknown> = { uid: process.getuid?.() };

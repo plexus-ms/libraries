@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { after, before, test } from 'node:test';
 import { promisify } from 'node:util';
-import { askedMajor, query } from './fixtures/psql.ts';
+import { askedMajor, query } from './fixtures/support.ts';
 import { createDatabase, dropDatabase, type Postgres, startPostgres } from './index.ts';
 
 let server: Postgres;
