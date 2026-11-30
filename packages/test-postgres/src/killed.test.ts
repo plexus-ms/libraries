@@ -46,26 +46,57 @@ async function assertGone(dataDirectory: string) {
   }
 }
 
-test('it leaves no server running when the process that started it is killed with SIGKILL', async () => {
+// A caller in a process of its own: it starts a server, prints its data
+// directory and then, unless told to end, waits. With `group` it leads a process group of
+// its own, as a shell's foreground job does.
+async function caller(options: { end?: boolean; group?: boolean } = {}) {
   const entry = new URL('./index.ts', import.meta.url).href;
   const script = [
+    "import { execFileSync } from 'node:child_process';",
     `import { startPostgres } from ${JSON.stringify(entry)};`,
     `const server = await startPostgres({ major: ${askedMajor()} });`,
-    'console.log(server.url);',
-    'setInterval(() => {}, 60_000);',
+    "const show = ['-X', '-At', '-d', server.url, '-c', 'show data_directory'];",
+    "console.log(execFileSync('psql', show, { encoding: 'utf8' }).trim());",
+    options.end ? '' : 'setInterval(() => {}, 60_000);',
   ].join('\n');
   const parent = spawn(process.execPath, ['--input-type=module', '-e', script], {
     stdio: ['ignore', 'pipe', 'inherit'],
+    detached: options.group ?? false,
   });
-  const [url] = (await once(createInterface({ input: parent.stdout }), 'line')) as [string];
-  const dataDirectory = await query(url, 'show data_directory');
+  const exited = once(parent, 'exit');
+  const [dataDirectory] = (await once(createInterface({ input: parent.stdout }), 'line')) as [string];
+  return { parent, exited, dataDirectory };
+}
+
+test('it leaves no server running when the process that started it is killed with SIGKILL', async () => {
+  const { parent, exited, dataDirectory } = await caller();
   assert.notDeepEqual(serverProcesses(dataDirectory), [], 'the server runs');
 
   parent.kill('SIGKILL');
-  const [, signal] = await once(parent, 'exit');
+  const [, signal] = await exited;
   assert.equal(signal, 'SIGKILL');
   await assertGone(dataDirectory);
 });
+
+test('a caller that ends without stop() is not held up, and leaves nothing', async () => {
+  const started = Date.now();
+  const { exited, dataDirectory } = await caller({ end: true });
+  const [code] = await Promise.race([exited, sleep(5_000).then(() => ['still running'])]);
+  assert.equal(code, 0, 'the caller ended by itself');
+  assert.ok(Date.now() - started < 5_000);
+  await assertGone(dataDirectory);
+});
+
+// SIGINT is what a Ctrl-C sends to the foreground group; SIGKILL to a group is
+// how a runner may end a job.
+for (const signal of ['SIGINT', 'SIGKILL'] as const) {
+  test(`a ${signal} to the caller's process group leaves nothing`, async () => {
+    const { parent, exited, dataDirectory } = await caller({ group: true });
+    process.kill(-(parent.pid ?? 0), signal);
+    await exited;
+    await assertGone(dataDirectory);
+  });
+}
 
 for (const signal of ['SIGTERM', 'SIGINT', 'SIGHUP'] as const) {
   test(`a ${signal} to the supervisor stops the server and removes its directory`, async () => {

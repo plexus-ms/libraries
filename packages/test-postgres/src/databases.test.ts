@@ -42,7 +42,8 @@ test('a database made from a template starts with its contents, even while a ses
 
 test('dropDatabase() drops the database its URL names, even with a session connected', async () => {
   const url = await createDatabase(server.url);
-  const lingering = promisify(execFile)('psql', ['-X', '-d', url, '-c', 'select pg_sleep(5)']).catch(() => {});
+  // Longer than the five seconds PostgreSQL waits for a session to leave.
+  const lingering = promisify(execFile)('psql', ['-X', '-d', url, '-c', 'select pg_sleep(30)']).catch(() => {});
   await new Promise((resolve) => setTimeout(resolve, 200));
   await dropDatabase(url);
   await lingering;
@@ -59,4 +60,31 @@ test('a name with a space and a double quote works as a template, and its URL dr
   assert.equal(await query(copy, 'select v from t'), 'from the odd one');
   await dropDatabase(url.toString());
   assert.equal(await query(server.url, `select count(*) from pg_database where datname = 'odd "name" here'`), '0');
+});
+
+test('the PG variables of the environment do not change where the calls connect', async () => {
+  const variables = {
+    PGHOSTADDR: '127.0.0.2',
+    PGPORT: '1',
+    PGDATABASE: 'nowhere',
+    PGUSER: 'nobody_here',
+    PGSSLMODE: 'require',
+    PGCONNECT_TIMEOUT: '2',
+  };
+  Object.assign(process.env, variables);
+  let made: string;
+  let other: Postgres;
+  try {
+    other = await startPostgres({ major: askedMajor() });
+    made = await createDatabase(server.url);
+    await dropDatabase(made);
+  } finally {
+    for (const name of Object.keys(variables)) delete process.env[name];
+  }
+  try {
+    assert.equal(await query(other.url, 'select 1'), '1');
+    assert.equal(await query(server.url, `select count(*) from pg_database where datname = '${nameOf(made)}'`), '0');
+  } finally {
+    await other.stop();
+  }
 });

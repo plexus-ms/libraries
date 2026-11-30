@@ -89,3 +89,24 @@ test('a server older than 17 fails before initdb, naming the version found', asy
   assert.match(error?.message ?? '', /16\.9/);
   assert.equal(existsSync(path.join(dir, 'initdb-ran')), false, 'initdb did not run');
 });
+
+test('an install without psql beside initdb fails naming psql and the mise pin', async () => {
+  const major = askedMajor();
+  await pathWith(['initdb', 'pg_ctl', 'postgres']);
+  await assert.rejects(startPostgres({ major }), (error: Error) => {
+    assert.match(error.message, /psql/);
+    return namesThePin(major)(error);
+  });
+});
+
+test('a server of a lower and one of a higher major than asked for both fail', async () => {
+  for (const version of ['17.4', '19.1']) {
+    await pathWith(SERVER, version);
+    const { error } = await startThatFails(() => startPostgres({ major: 18 }));
+    assert.match(
+      error?.message ?? `it started with ${version}`,
+      new RegExp(`PostgreSQL ${version.replace('.', '\\.')}`),
+    );
+    assert.match(error?.message ?? '', /"conda:postgresql" = "18\./);
+  }
+});

@@ -73,3 +73,14 @@ test('settings the package sets itself, odd names, and values that are not a str
     assert.deepEqual(left, []);
   }
 });
+
+test('the server listens on 127.0.0.1 only, its socket in its own directory', async () => {
+  const server = await startPostgres({ major: askedMajor() });
+  try {
+    assert.equal(await query(server.url, 'show listen_addresses'), '127.0.0.1');
+    const dataDirectory = await query(server.url, 'show data_directory');
+    assert.equal(await query(server.url, 'show unix_socket_directories'), path.dirname(dataDirectory));
+  } finally {
+    await server.stop();
+  }
+});
