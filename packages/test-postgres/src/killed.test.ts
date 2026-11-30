@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { existsSync } from 'node:fs';
-import { rm } from 'node:fs/promises';
+import { mkdtemp, readdir, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { createInterface } from 'node:readline';
 import { test } from 'node:test';
@@ -103,3 +104,35 @@ for (const signal of ['SIGTERM', 'SIGINT', 'SIGHUP'] as const) {
     await server.stop().catch(() => {});
   });
 }
+
+test('a signal to the supervisor during the start fails the start and leaves nothing', async () => {
+  const scratch = await mkdtemp(path.join(tmpdir(), 'test-postgres-signal-'));
+  const original = process.env.TMPDIR;
+  process.env.TMPDIR = scratch;
+  const running = () =>
+    processes()
+      .filter(({ command }) => command.includes(`-D ${scratch}`))
+      .map(({ pid }) => pid);
+  try {
+    const started = startPostgres({ major: askedMajor() }).then(async (server) => {
+      await server.stop();
+      return server.url;
+    });
+    // The supervisor has begun the cluster: its directory exists, initdb runs.
+    const deadline = Date.now() + 15_000;
+    while ((await readdir(scratch)).length === 0 && Date.now() < deadline) await sleep(10);
+    const [supervisor] = supervisors();
+    assert.ok(supervisor, 'the supervisor runs');
+    process.kill(supervisor.pid, 'SIGTERM');
+    await assert.rejects(started, /signal/);
+    while ((running().length > 0 || (await readdir(scratch)).length > 0) && Date.now() < deadline) await sleep(100);
+    assert.deepEqual(running(), [], 'no server process is left');
+    assert.deepEqual(await readdir(scratch), [], 'no directory is left');
+  } finally {
+    if (original === undefined) delete process.env.TMPDIR;
+    else process.env.TMPDIR = original;
+    for (const pid of running()) process.kill(pid, 'SIGQUIT');
+    for (let i = 0; i < 100 && running().length > 0; i++) await sleep(100);
+    await rm(scratch, { recursive: true, force: true });
+  }
+});
