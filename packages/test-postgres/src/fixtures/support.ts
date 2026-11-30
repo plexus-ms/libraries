@@ -1,7 +1,7 @@
 // What the tests share: the major they ask for, a way to ask a server
-// something with the psql on the PATH, so that the tests need no driver, and
-// a way to watch a start that must fail.
-import { execFile } from 'node:child_process';
+// something with the psql on the PATH, so that the tests need no driver, a
+// way to watch a start that must fail, and the process list.
+import { execFile, execFileSync } from 'node:child_process';
 import { mkdtemp, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -44,4 +44,18 @@ export async function startThatFails(
     else process.env.TMPDIR = original;
     await rm(scratch, { recursive: true, force: true });
   }
+}
+
+/** The machine's processes, from ps. */
+export function processes(): { pid: number; ppid: number; command: string }[] {
+  return execFileSync('ps', ['-A', '-o', 'pid=', '-o', 'ppid=', '-o', 'command='], { encoding: 'utf8' })
+    .split('\n')
+    .map((line) => line.trim().match(/^(\d+)\s+(\d+)\s+(.*)$/))
+    .filter((match) => match !== null)
+    .map(([, pid, ppid, command]) => ({ pid: Number(pid), ppid: Number(ppid), command: command ?? '' }));
+}
+
+/** The supervisors this process started, which --supervise names in the process list. */
+export function supervisors(): { pid: number; ppid: number; command: string }[] {
+  return processes().filter(({ ppid, command }) => ppid === process.pid && command.includes('--supervise'));
 }

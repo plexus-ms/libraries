@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
-import { askedMajor, query, startThatFails } from './fixtures/support.ts';
+import { askedMajor, query, startThatFails, supervisors } from './fixtures/support.ts';
 import { startPostgres } from './index.ts';
 
 test('starts a server on a loopback port that answers, and stop() takes it down with its directory', async () => {
@@ -52,6 +52,13 @@ test('a start that fails says what PostgreSQL said, and leaves no directory', as
   );
   assert.match(error?.message ?? 'it started', /invalid value for parameter "max_connections"/);
   assert.deepEqual(left, []);
+  // Its supervisor exits too, rather than wait for this process to end. One
+  // that stays is ended here, so that this process can end.
+  const deadline = Date.now() + 5_000;
+  while (supervisors().length > 0 && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 100));
+  const lingering = supervisors();
+  for (const { pid } of lingering) process.kill(pid, 'SIGKILL');
+  assert.deepEqual(lingering, [], 'the supervisor exited');
 });
 
 test('settings the package sets itself, odd names, and values that are not a string or a number are refused', async () => {

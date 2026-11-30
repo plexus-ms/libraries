@@ -1,21 +1,13 @@
 import assert from 'node:assert/strict';
-import { execFileSync, spawn } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { existsSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
 import path from 'node:path';
 import { createInterface } from 'node:readline';
 import { test } from 'node:test';
-import { askedMajor, query } from './fixtures/support.ts';
+import { askedMajor, processes, query, supervisors } from './fixtures/support.ts';
 import { startPostgres } from './index.ts';
-
-function processes(): { pid: number; ppid: number; command: string }[] {
-  return execFileSync('ps', ['-A', '-o', 'pid=', '-o', 'ppid=', '-o', 'command='], { encoding: 'utf8' })
-    .split('\n')
-    .map((line) => line.trim().match(/^(\d+)\s+(\d+)\s+(.*)$/))
-    .filter((match) => match !== null)
-    .map(([, pid, ppid, command]) => ({ pid: Number(pid), ppid: Number(ppid), command: command ?? '' }));
-}
 
 // The processes whose command line names the data directory: the server's
 // postmaster, as pg_ctl starts it.
@@ -80,8 +72,10 @@ test('it leaves no server running when the process that started it is killed wit
 
 test('a caller that ends without stop() is not held up, and leaves nothing', async () => {
   const started = Date.now();
-  const { exited, dataDirectory } = await caller({ end: true });
+  const { parent, exited, dataDirectory } = await caller({ end: true });
   const [code] = await Promise.race([exited, sleep(5_000).then(() => ['still running'])]);
+  // A caller held up is ended here, so that this process can end.
+  if (code === 'still running') parent.kill('SIGKILL');
   assert.equal(code, 0, 'the caller ended by itself');
   assert.ok(Date.now() - started < 5_000);
   await assertGone(dataDirectory);
@@ -102,7 +96,7 @@ for (const signal of ['SIGTERM', 'SIGINT', 'SIGHUP'] as const) {
   test(`a ${signal} to the supervisor stops the server and removes its directory`, async () => {
     const server = await startPostgres({ major: askedMajor() });
     const dataDirectory = await query(server.url, 'show data_directory');
-    const supervisor = processes().find(({ ppid, command }) => ppid === process.pid && command.includes('--supervise'));
+    const [supervisor] = supervisors();
     assert.ok(supervisor, 'the supervisor is a child of this process, named by --supervise');
     process.kill(supervisor.pid, signal);
     await assertGone(dataDirectory);
