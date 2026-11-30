@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
-import { askedMajor, query } from './fixtures/support.ts';
+import { askedMajor, query, startThatFails } from './fixtures/support.ts';
 import { startPostgres } from './index.ts';
 
 test('starts a server on a loopback port that answers, and stop() takes it down with its directory', async () => {
@@ -44,4 +44,12 @@ test('settings are passed to the server', async () => {
   } finally {
     await server.stop();
   }
+});
+
+test('a start that fails says what PostgreSQL said, and leaves no directory', async () => {
+  const { error, left } = await startThatFails(() =>
+    startPostgres({ major: askedMajor(), settings: { max_connections: 'many' } }),
+  );
+  assert.match(error?.message ?? 'it started', /invalid value for parameter "max_connections"/);
+  assert.deepEqual(left, []);
 });
