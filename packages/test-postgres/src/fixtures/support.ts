@@ -7,10 +7,10 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 
-/** The major of the repo's PostgreSQL pin, which mise puts in POSTGRES_MAJOR. */
+/** The major of the repo's PostgreSQL pin, which mise puts in PLX_POSTGRES_MAJOR. */
 export function askedMajor(): number {
-  const major = Number(process.env.POSTGRES_MAJOR);
-  if (!Number.isInteger(major)) throw new Error('POSTGRES_MAJOR names no major: run the tests through mise');
+  const major = Number(process.env.PLX_POSTGRES_MAJOR);
+  if (!Number.isInteger(major)) throw new Error('PLX_POSTGRES_MAJOR names no major: run the tests through mise');
   return major;
 }
 

@@ -3,7 +3,7 @@
 // unprivileged user cannot reach, and prints what it saw as one JSON line:
 // the server's user is nobody, the directory is removed, and the second start
 // fails naming nobody.
-// In a container, from this package's directory: docker run --rm --cpus 2 --memory 2g --pids-limit 300 -v "$PWD":/pkg:ro -e POSTGRES_MAJOR=18 --entrypoint node <an image with Node and PostgreSQL 18 on its PATH> /pkg/src/fixtures/as-root.ts
+// In a container, from this package's directory: docker run --rm --cpus 2 --memory 2g --pids-limit 300 -v "$PWD":/pkg:ro -e PLX_POSTGRES_MAJOR=18 --entrypoint node <an image with Node and PostgreSQL 18 on its PATH> /pkg/src/fixtures/as-root.ts
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { mkdtemp, rm, symlink } from 'node:fs/promises';

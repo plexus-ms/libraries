@@ -9,7 +9,7 @@ hk = "latest"
 # The plx pins are written with each Plexus version, never by the update bot (§ 1 PLX-Updates);
 # allow_low_downloads only waives npm's young-package heuristics.
 "npm:@plexus-ms/cli" = { version = "0.133.0", allow_low_downloads = true }
-# The server @plexus-ms/test-postgres starts in its own tests; POSTGRES_MAJOR below names its major.
+# The server @plexus-ms/test-postgres starts in its own tests; PLX_POSTGRES_MAJOR below names its major.
 "conda:postgresql" = "18.6"
 
 [settings]
@@ -25,7 +25,7 @@ postinstall = "if command -v hk >/dev/null; then hk install --mise; fi && npx co
 _.path = ["{{config_root}}/node_modules/.bin"]
 # The major the tests ask the server for: that of the conda:postgresql pin, which a wrong one fails.
 # Declared in turbo.json, so a new major runs the tests again.
-POSTGRES_MAJOR = "18"
+PLX_POSTGRES_MAJOR = "18"
 
 [tasks.dev]
 description = "No-op: a package repo has no development environment to start; build builds its packages and test exercises them"
