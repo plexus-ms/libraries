@@ -7,9 +7,9 @@
 // machine, and without fsync, since the data lives for one run. The caller's
 // settings, such as max_connections for many test workers, go into its
 // postgresql.conf; the port, the address and the socket directory are the
-// package's, and a caller's setting of them is refused. It starts the server with pg_ctl on a free port on 127.0.0.1,
-// its socket in that directory, and returns the URL of the `postgres`
-// database. stop() shuts the server down at once and removes the directory.
+// package's, and a caller's setting of them is refused. It starts the server
+// with pg_ctl on a free port on 127.0.0.1, its socket in that directory, and
+// returns the URL of the `postgres` database. stop() shuts the server down at once and removes the directory.
 // A start that fails removes the directory too, and its error carries the end
 // of the server's log, where PostgreSQL says why.
 //
@@ -36,12 +36,13 @@
 // createDatabase() makes a database of its own for each caller, so that test
 // files running in parallel share no state: an empty one, or a copy of a
 // template, such as a database the run migrated once, which PostgreSQL makes
-// in well under a second. Copies made at once from one template do not wait
+// in milliseconds. Copies made at once from one template do not wait
 // on each other; a session connected to the template makes PostgreSQL wait
 // for it to leave, about five seconds, and then refuse the copy with SQLSTATE
 // 55006, which the call passes on.
 // dropDatabase() drops one, closing the sessions still connected to it. Both
-// speak to the server with the psql beside the server's binaries, and need no
+// speak to the server with the psql beside the first initdb on the PATH when
+// they are called, without the environment's PG variables, and need no
 // driver.
 //
 // The binaries are the first initdb on the PATH and the pg_ctl, postgres and
