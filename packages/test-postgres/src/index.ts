@@ -17,10 +17,18 @@
 // dropDatabase() drops one, closing the sessions still connected to it. Both
 // speak to the server with the psql beside the server's binaries, and need no
 // driver.
+//
+// The binaries are the first initdb on the PATH and the pg_ctl, postgres and
+// psql beside it: in a Plexus repo, the conda:postgresql pin of its
+// mise.toml. The package installs nothing. When the PATH holds no initdb, or
+// only a client, or an initdb without the rest, it fails with a message that
+// names the pin to add. It never falls back to a container, to a database
+// named by the environment (DATABASE_URL, the PG variables), or to an
+// emulation: a pass must be the same evidence on every machine.
 
 import { type SpawnOptions, spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { existsSync } from 'node:fs';
+import { accessSync, constants } from 'node:fs';
 import { appendFile, mkdtemp, rm } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -39,8 +47,7 @@ export interface Postgres {
 }
 
 export async function startPostgres(options: StartOptions): Promise<Postgres> {
-  void options;
-  const bin = findInstall();
+  const bin = findInstall(options.major);
   const dir = await mkdtemp(path.join(tmpdir(), 'test-postgres-'));
   const data = path.join(dir, 'data');
   const pgCtl = path.join(bin, 'pg_ctl');
@@ -129,12 +136,33 @@ function sql(url: string, statement: string): Promise<string> {
   );
 }
 
-// The directory of the first initdb on the PATH.
-function findInstall(): string {
-  for (const dir of (process.env.PATH ?? '').split(path.delimiter)) {
-    if (dir && existsSync(path.join(dir, 'initdb'))) return dir;
+// The directory of the first initdb on the PATH, which must hold the rest of
+// the install beside it, or an error that names the pin to add.
+function findInstall(major?: number): string {
+  const dirs = (process.env.PATH ?? '').split(path.delimiter).filter(Boolean);
+  const pin = `Pin a server in the repo's mise.toml, as "conda:postgresql" = "${major ?? '<major>'}.<minor>" under [tools], and run mise install.`;
+  const dir = dirs.find((candidate) => isExecutable(path.join(candidate, 'initdb')));
+  if (!dir) {
+    const client = dirs.find((candidate) => isExecutable(path.join(candidate, 'psql')));
+    const found = client ? `, and the psql in ${client} is a client-only install` : '';
+    throw new Error(`No PostgreSQL server on the PATH: no initdb${found}. ${pin}`);
   }
-  throw new Error('No initdb on the PATH');
+  const missing = TOOLS.filter((tool) => !isExecutable(path.join(dir, tool)));
+  if (missing.length > 0) {
+    throw new Error(`The PostgreSQL install in ${dir} has no ${missing.join(', ')} beside initdb. ${pin}`);
+  }
+  return dir;
+}
+
+const TOOLS = ['initdb', 'pg_ctl', 'postgres', 'psql'];
+
+function isExecutable(file: string): boolean {
+  try {
+    accessSync(file, constants.X_OK);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 // Lines for postgresql.conf, where a later line wins over the defaults above it.
