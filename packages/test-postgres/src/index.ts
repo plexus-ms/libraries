@@ -19,7 +19,8 @@
 // the caller holds. stop() closes that end; so does the kernel when the
 // caller exits or is killed, SIGKILL included, which no exit handler sees.
 // Either way the supervisor shuts the server down and removes the directory,
-// and so it does on a SIGTERM, SIGINT or SIGHUP of its own. A SIGKILL of the
+// and so it does on a SIGTERM, SIGINT or SIGHUP of its own; one that comes
+// during the start fails the start once the cluster is up and gone again. A SIGKILL of the
 // supervisor itself cannot be handled and leaves the server running.
 // It runs in a session of its own, so that a Ctrl-C meant for the tests does
 // not take it down before it has cleaned up. The caller may exit without
@@ -193,17 +194,33 @@ function ownFile(): string {
 async function supervise({ bin, owner, settings }: { bin: string; owner?: Owner; settings: Settings }) {
   process.stdout.on('error', () => {});
   const report = (line: Report) => process.stdout.write(`${JSON.stringify(line)}\n`);
-  // The end of stdin or one of these signals asks for the stop; one that
-  // comes during the start is answered once the start is over.
+  // The end of stdin or one of these signals asks for the stop. One that
+  // comes during the start is answered once the start is over, and the start
+  // then fails rather than hand out the URL of a server that is going.
+  let asked: string | undefined;
   const stopAsked = new Promise<void>((resolve) => {
-    process.stdin.on('end', resolve).on('error', resolve).resume();
-    for (const signal of ['SIGTERM', 'SIGINT', 'SIGHUP']) process.on(signal, () => resolve());
+    const ask = (reason: string) => {
+      asked ??= reason;
+      resolve();
+    };
+    process.stdin
+      .on('end', () => ask('the end of its stdin'))
+      .on('error', () => ask('an error on its stdin'))
+      .resume();
+    for (const signal of ['SIGTERM', 'SIGINT', 'SIGHUP']) process.on(signal, () => ask(`signal ${signal}`));
   });
   let cluster: Cluster;
   try {
     cluster = await startCluster(bin, owner, settings);
   } catch (error) {
     report({ error: error instanceof Error ? error.message : String(error) });
+    process.exitCode = 1;
+    process.stdin.destroy();
+    return;
+  }
+  if (asked !== undefined) {
+    await cluster.stop().catch(() => {});
+    report({ error: `The supervisor of the server was stopped by ${asked} during the start` });
     process.exitCode = 1;
     process.stdin.destroy();
     return;

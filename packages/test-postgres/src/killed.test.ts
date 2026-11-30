@@ -125,9 +125,18 @@ test('a signal to the supervisor during the start fails the start and leaves not
     assert.ok(supervisor, 'the supervisor runs');
     process.kill(supervisor.pid, 'SIGTERM');
     await assert.rejects(started, /signal/);
-    while ((running().length > 0 || (await readdir(scratch)).length > 0) && Date.now() < deadline) await sleep(100);
+    while (
+      (running().length > 0 || (await readdir(scratch)).length > 0 || supervisors().length > 0) &&
+      Date.now() < deadline
+    ) {
+      await sleep(100);
+    }
+    // A supervisor that stays is ended here, so that this process can end.
+    const lingering = supervisors();
+    for (const { pid } of lingering) process.kill(pid, 'SIGKILL');
     assert.deepEqual(running(), [], 'no server process is left');
     assert.deepEqual(await readdir(scratch), [], 'no directory is left');
+    assert.deepEqual(lingering, [], 'the supervisor exited');
   } finally {
     if (original === undefined) delete process.env.TMPDIR;
     else process.env.TMPDIR = original;
