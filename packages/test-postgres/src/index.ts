@@ -300,7 +300,7 @@ export async function createDatabase(url: string, options: { template?: string }
 
 /** Drops the database `url` names, closing the sessions connected to it. */
 export async function dropDatabase(url: string): Promise<void> {
-  const name = new URL(url).pathname.slice(1);
+  const name = decodeURIComponent(new URL(url).pathname.slice(1));
   await sql(withDatabase(url, 'postgres'), `drop database if exists ${identifier(name)} with (force)`);
 }
 
