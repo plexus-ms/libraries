@@ -55,7 +55,8 @@
 // The caller names the major it expects, and a server of another major on
 // the PATH fails the start before anything is initialised, so that a test
 // never passes against a version nobody pinned. It needs PostgreSQL 17 or
-// later, the first with the builtin locale.
+// later, the first with the builtin locale, and refuses an older server
+// before initdb runs.
 //
 // PostgreSQL refuses to run as root. Where this process is root, as in a
 // container or a cloud session, the cluster's directory belongs to nobody and
@@ -105,7 +106,13 @@ export async function startPostgres(options: StartOptions): Promise<Postgres> {
       );
     })
   ).match(/\(PostgreSQL\) (\S+)/)?.[1];
-  if (Number.parseInt(version ?? '', 10) !== options.major) {
+  const found = Number.parseInt(version ?? '', 10);
+  if (found < 17 || options.major < 17) {
+    throw new Error(
+      `@plexus-ms/test-postgres needs PostgreSQL 17 or later, for the builtin locale; the server on the PATH is PostgreSQL ${version} (${bin}). ${pin(Math.max(options.major, 17))}`,
+    );
+  }
+  if (found !== options.major) {
     throw new Error(
       `The server on the PATH is PostgreSQL ${version} (${bin}), but ${options.major} was asked for. ${pin(options.major)}`,
     );
