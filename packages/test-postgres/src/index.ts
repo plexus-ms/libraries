@@ -24,8 +24,10 @@
 // createDatabase() makes a database of its own for each caller, so that test
 // files running in parallel share no state: an empty one, or a copy of a
 // template, such as a database the run migrated once, which PostgreSQL makes
-// in well under a second. PostgreSQL refuses the copy while a session is
-// connected to the template, so the copy is tried again for half a minute.
+// in well under a second. Copies made at once from one template do not wait
+// on each other; a session connected to the template makes PostgreSQL wait
+// for it to leave, about five seconds, and then refuse the copy with SQLSTATE
+// 55006, which the call passes on.
 // dropDatabase() drops one, closing the sessions still connected to it. Both
 // speak to the server with the psql beside the server's binaries, and need no
 // driver.
@@ -244,17 +246,8 @@ async function startCluster(bin: string, owner: Owner | undefined, settings: Set
 export async function createDatabase(url: string, options: { template?: string } = {}): Promise<string> {
   const name = `test_${randomBytes(4).toString('hex')}`;
   const template = options.template === undefined ? '' : ` template ${identifier(options.template)}`;
-  const deadline = Date.now() + 30_000;
-  for (;;) {
-    try {
-      await sql(withDatabase(url, 'postgres'), `create database ${name}${template}`);
-      return withDatabase(url, name);
-    } catch (error) {
-      // 55006: the template is in use.
-      if (!(error instanceof Error && /ERROR:\s+55006:/.test(error.message)) || Date.now() > deadline) throw error;
-      await new Promise((resolve) => setTimeout(resolve, 100 + Math.random() * 200));
-    }
-  }
+  await sql(withDatabase(url, 'postgres'), `create database ${name}${template}`);
+  return withDatabase(url, name);
 }
 
 /** Drops the database `url` names, closing the sessions connected to it. */
