@@ -1,0 +1,50 @@
+import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
+import { after, before, test } from 'node:test';
+import { promisify } from 'node:util';
+import { askedMajor, query } from './fixtures/psql.ts';
+import { createDatabase, dropDatabase, type Postgres, startPostgres } from './index.ts';
+
+let server: Postgres;
+before(async () => {
+  server = await startPostgres({ major: askedMajor() });
+});
+after(() => server.stop());
+
+const nameOf = (url: string) => new URL(url).pathname.slice(1);
+
+test('createDatabase() gives each caller an empty database of its own, in parallel', async () => {
+  const [a, b] = await Promise.all([createDatabase(server.url), createDatabase(server.url)]);
+  assert.notEqual(nameOf(a), nameOf(b));
+  await Promise.all([
+    query(a, "create table t (v text); insert into t values ('a')"),
+    query(b, "create table t (v text); insert into t values ('b')"),
+  ]);
+  assert.equal(await query(a, 'select v from t'), 'a');
+  assert.equal(await query(b, 'select v from t'), 'b');
+});
+
+test('a database made from a template starts with its contents, even while a session holds the template', async () => {
+  const template = await createDatabase(server.url);
+  await query(template, "create table t (v text); insert into t values ('seed')");
+  // A session still connected to the template, as a migration's pool can be
+  // for a moment after it ends: PostgreSQL refuses to copy the template meanwhile.
+  const lingering = promisify(execFile)('psql', ['-X', '-d', template, '-c', 'select pg_sleep(1)']);
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  const copies = await Promise.all(
+    Array.from({ length: 4 }, () => createDatabase(server.url, { template: nameOf(template) })),
+  );
+  await lingering;
+  for (const copy of copies) assert.equal(await query(copy, 'select v from t'), 'seed');
+  await query(copies[0] ?? '', "insert into t values ('only here')");
+  assert.equal(await query(copies[1] ?? '', 'select count(*) from t'), '1');
+});
+
+test('dropDatabase() drops the database its URL names, even with a session connected', async () => {
+  const url = await createDatabase(server.url);
+  const lingering = promisify(execFile)('psql', ['-X', '-d', url, '-c', 'select pg_sleep(5)']).catch(() => {});
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  await dropDatabase(url);
+  await lingering;
+  assert.equal(await query(server.url, `select count(*) from pg_database where datname = '${nameOf(url)}'`), '0');
+});
