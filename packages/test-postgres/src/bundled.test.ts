@@ -16,17 +16,18 @@ const processesNaming = (text: string) =>
     .map((line) => Number.parseInt(line, 10));
 
 // A bundler puts the package's code and the caller's into one file, as here
-// by hand: the package's source with a caller after it, in an app of its own.
-// Every process that runs the file logs itself, and a process three levels
-// down exits at once, so that a regression stays small.
-test('bundled into the file of its caller it refuses to start, and starts nothing', { timeout: 60_000 }, async () => {
+// by hand: the package's source with a caller after it, in a directory whose
+// package.json names `owner`. Every process that runs the file logs itself,
+// and a process three levels down exits at once, so that a regression stays
+// small.
+async function assertBundleRefused(owner: string) {
   const app = await mkdtemp(path.join(tmpdir(), 'test-postgres-bundle-'));
   const clusters = path.join(app, 'tmp');
   const log = path.join(app, 'processes.log');
   const file = path.join(app, 'app.ts');
   try {
     await mkdir(clusters);
-    await writeFile(path.join(app, 'package.json'), '{ "name": "app", "type": "module" }\n');
+    await writeFile(path.join(app, 'package.json'), `{ "name": "${owner}", "type": "module" }\n`);
     const caller = [
       "import { appendFileSync } from 'node:fs';",
       'const depth = Number(process.env.TEST_BUNDLE_DEPTH ?? 0);',
@@ -64,7 +65,17 @@ test('bundled into the file of its caller it refuses to start, and starts nothin
     for (let i = 0; i < 50 && processesNaming(clusters).length > 0; i++) await sleep(100);
     await rm(app, { recursive: true, force: true });
   }
-});
+}
+
+test('bundled into the file of its caller it refuses to start, and starts nothing', { timeout: 60_000 }, () =>
+  assertBundleRefused('app'),
+);
+
+// The own-file check passes there, so the supervisor starts and has to find
+// out for itself.
+test('bundled into a file inside the package directory it refuses too, and leaves nothing', { timeout: 60_000 }, () =>
+  assertBundleRefused('@plexus-ms/test-postgres'),
+);
 
 test('a process the package marked as a supervisor refuses to start another server', async () => {
   process.env.PLEXUS_TEST_POSTGRES_SUPERVISOR = '{}';
