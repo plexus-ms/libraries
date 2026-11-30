@@ -8,8 +8,18 @@
 // server with pg_ctl on a free port on 127.0.0.1, its socket in that
 // directory, and returns the URL of the `postgres` database. stop() shuts the
 // server down at once and removes the directory.
+//
+// createDatabase() makes a database of its own for each caller, so that test
+// files running in parallel share no state: an empty one, or a copy of a
+// template, such as a database the run migrated once, which PostgreSQL makes
+// in well under a second. PostgreSQL refuses the copy while a session is
+// connected to the template, so the copy is tried again for half a minute.
+// dropDatabase() drops one, closing the sessions still connected to it. Both
+// speak to the server with the psql beside the server's binaries, and need no
+// driver.
 
-import { spawn } from 'node:child_process';
+import { type SpawnOptions, spawn } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { appendFile, mkdtemp, rm } from 'node:fs/promises';
 import { createServer } from 'node:net';
@@ -71,6 +81,54 @@ export async function startPostgres(options: StartOptions): Promise<Postgres> {
   }
 }
 
+/**
+ * Creates a database on the server of `url` and returns its URL: an empty one,
+ * or a copy of the database named `template` on that server.
+ */
+export async function createDatabase(url: string, options: { template?: string } = {}): Promise<string> {
+  const name = `test_${randomBytes(4).toString('hex')}`;
+  const template = options.template === undefined ? '' : ` template ${identifier(options.template)}`;
+  const deadline = Date.now() + 30_000;
+  for (;;) {
+    try {
+      await sql(withDatabase(url, 'postgres'), `create database ${name}${template}`);
+      return withDatabase(url, name);
+    } catch (error) {
+      // 55006: the template is in use.
+      if (!(error instanceof Error && /ERROR:\s+55006:/.test(error.message)) || Date.now() > deadline) throw error;
+      await new Promise((resolve) => setTimeout(resolve, 100 + Math.random() * 200));
+    }
+  }
+}
+
+/** Drops the database `url` names, closing the sessions connected to it. */
+export async function dropDatabase(url: string): Promise<void> {
+  const name = new URL(url).pathname.slice(1);
+  await sql(withDatabase(url, 'postgres'), `drop database if exists ${identifier(name)} with (force)`);
+}
+
+function withDatabase(url: string, name: string): string {
+  const parsed = new URL(url);
+  parsed.pathname = `/${name}`;
+  return parsed.toString();
+}
+
+function identifier(name: string): string {
+  return `"${name.replaceAll('"', '""')}"`;
+}
+
+// One statement through psql, which names the SQLSTATE of an error in its
+// message. The environment's PG variables are left out, so that only the URL
+// says where and how to connect.
+function sql(url: string, statement: string): Promise<string> {
+  const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith('PG')));
+  return run(
+    path.join(findInstall(), 'psql'),
+    ['-X', '-q', '-v', 'ON_ERROR_STOP=1', '-v', 'VERBOSITY=verbose', '-d', url, '-c', statement],
+    { env },
+  );
+}
+
 // The directory of the first initdb on the PATH.
 function findInstall(): string {
   for (const dir of (process.env.PATH ?? '').split(path.delimiter)) {
@@ -100,19 +158,23 @@ function freePort(): Promise<number> {
   });
 }
 
-// Runs a tool to its end and rejects with its stderr when it fails. pg_ctl
-// sends the server's output to the log file, so the started server holds no
-// pipe of ours.
-function run(file: string, args: string[]): Promise<void> {
+// Runs a tool to its end and resolves with its stdout, or rejects with its
+// stderr. pg_ctl sends the server's output to the log file, so the started
+// server holds no pipe of ours.
+function run(file: string, args: string[], options: SpawnOptions = {}): Promise<string> {
   return new Promise((resolve, reject) => {
-    const child = spawn(file, args, { stdio: ['ignore', 'ignore', 'pipe'] });
+    const child = spawn(file, args, { ...options, stdio: ['ignore', 'pipe', 'pipe'] });
+    let stdout = '';
     let stderr = '';
-    child.stderr.on('data', (chunk) => {
+    child.stdout?.on('data', (chunk) => {
+      stdout += chunk;
+    });
+    child.stderr?.on('data', (chunk) => {
       stderr += chunk;
     });
     child.once('error', reject);
     child.once('close', (code) =>
-      code === 0 ? resolve() : reject(new Error(`${path.basename(file)} exited with ${code}: ${stderr.trim()}`)),
+      code === 0 ? resolve(stdout) : reject(new Error(`${path.basename(file)} exited with ${code}: ${stderr.trim()}`)),
     );
   });
 }
