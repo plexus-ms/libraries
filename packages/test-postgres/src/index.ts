@@ -40,12 +40,20 @@
 // the PATH fails the start before anything is initialised, so that a test
 // never passes against a version nobody pinned. It needs PostgreSQL 17 or
 // later, the first with the builtin locale.
+//
+// PostgreSQL refuses to run as root. Where this process is root, as in a
+// container or a cloud session, the cluster's directory belongs to nobody and
+// initdb, pg_ctl and the server run as nobody. That needs the install to be
+// readable by nobody, which one under /root (mode 0700) is not; the start
+// then fails with a message that says so, as it does when there is no user
+// nobody. It never runs the server as root and never changes the
+// permissions of the install.
 
 import { type SpawnOptions, spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { once } from 'node:events';
 import { accessSync, constants } from 'node:fs';
-import { appendFile, mkdtemp, rm } from 'node:fs/promises';
+import { appendFile, chown, mkdtemp, rm } from 'node:fs/promises';
 import { createServer, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -66,16 +74,29 @@ export interface Postgres {
 
 export async function startPostgres(options: StartOptions): Promise<Postgres> {
   const bin = findInstall(options.major);
-  const version = (await run(path.join(bin, 'postgres'), ['--version'])).match(/\(PostgreSQL\) (\S+)/)?.[1];
+  const owner = process.getuid?.() === 0 ? await unprivilegedUser() : undefined;
+  const postgres = path.join(bin, 'postgres');
+  const version = (
+    await run(postgres, ['--version'], owner).catch((error: Error) => {
+      if (!owner) throw error;
+      throw new Error(
+        `The process runs as root, so the server runs as nobody (uid ${owner.uid}), and nobody cannot run ${postgres}: ${error.message}. Make the install and every directory above it readable and searchable by all users, or install it where they are, as with a MISE_DATA_DIR outside /root.`,
+      );
+    })
+  ).match(/\(PostgreSQL\) (\S+)/)?.[1];
   if (Number.parseInt(version ?? '', 10) !== options.major) {
     throw new Error(
       `The server on the PATH is PostgreSQL ${version} (${bin}), but ${options.major} was asked for. ${pin(options.major)}`,
     );
   }
-  const supervisor = spawn(process.execPath, [fileURLToPath(import.meta.url), SUPERVISE, bin], {
-    detached: true,
-    stdio: ['pipe', 'pipe', 'ignore'],
-  });
+  const supervisor = spawn(
+    process.execPath,
+    [fileURLToPath(import.meta.url), SUPERVISE, JSON.stringify({ bin, owner })],
+    {
+      detached: true,
+      stdio: ['pipe', 'pipe', 'ignore'],
+    },
+  );
   const reports = createInterface({ input: supervisor.stdout })[Symbol.asyncIterator]();
   const exited = once(supervisor, 'exit');
   const next = async (): Promise<Report> => {
@@ -116,14 +137,14 @@ type Report = { url: string } | { stopped: true } | { error: string };
 const SUPERVISE = '--supervise';
 
 // The supervisor: this file run on its own with SUPERVISE and the install's
-// directory. It starts the cluster and reports its URL, then waits for the
-// end of its stdin, and stops the cluster and removes its directory.
-async function supervise(bin: string) {
+// directory and owner. It starts the cluster and reports its URL, then waits
+// for the end of its stdin, and stops the cluster and removes its directory.
+async function supervise({ bin, owner }: { bin: string; owner?: Owner }) {
   process.stdout.on('error', () => {});
   const report = (line: Report) => process.stdout.write(`${JSON.stringify(line)}\n`);
   let cluster: Cluster;
   try {
-    cluster = await startCluster(bin);
+    cluster = await startCluster(bin, owner);
   } catch (error) {
     report({ error: error instanceof Error ? error.message : String(error) });
     process.exitCode = 1;
@@ -140,41 +161,66 @@ async function supervise(bin: string) {
   }
 }
 
+// The user the server runs as when this process is root.
+interface Owner {
+  uid: number;
+  gid: number;
+}
+
+// PostgreSQL refuses to run as root, so as root the server runs as nobody,
+// the one unprivileged user that Linux and macOS systems have, containers
+// with neither a postgres user nor sudo among them.
+async function unprivilegedUser(): Promise<Owner> {
+  try {
+    const [uid, gid] = await Promise.all([run('id', ['-u', 'nobody']), run('id', ['-g', 'nobody'])]);
+    return { uid: Number(uid), gid: Number(gid) };
+  } catch (error) {
+    throw new Error(
+      `The process runs as root, where PostgreSQL refuses to run, and there is no user nobody to run the server as: ${error instanceof Error ? error.message : error}`,
+    );
+  }
+}
+
 interface Cluster {
   url: string;
   stop(): Promise<void>;
 }
 
-async function startCluster(bin: string): Promise<Cluster> {
+async function startCluster(bin: string, owner: Owner | undefined): Promise<Cluster> {
   const dir = await mkdtemp(path.join(tmpdir(), 'test-postgres-'));
+  if (owner) await chown(dir, owner.uid, owner.gid);
   const data = path.join(dir, 'data');
   const pgCtl = path.join(bin, 'pg_ctl');
   try {
     const port = await freePort();
-    await run(path.join(bin, 'initdb'), [
-      '-D',
-      data,
-      '-U',
-      'postgres',
-      '-A',
-      'trust',
-      '--no-sync',
-      '-E',
-      'UTF8',
-      '--locale=C',
-      '--locale-provider=builtin',
-      '--builtin-locale=C.UTF-8',
-    ]);
+    await run(
+      path.join(bin, 'initdb'),
+      [
+        '-D',
+        data,
+        '-U',
+        'postgres',
+        '-A',
+        'trust',
+        '--no-sync',
+        '-E',
+        'UTF8',
+        '--locale=C',
+        '--locale-provider=builtin',
+        '--builtin-locale=C.UTF-8',
+      ],
+      owner,
+    );
     await appendFile(
       path.join(data, 'postgresql.conf'),
       configuration({ port, listen_addresses: '127.0.0.1', unix_socket_directories: dir, fsync: 'off' }),
     );
-    await run(pgCtl, ['-D', data, '-l', path.join(dir, 'server.log'), '-w', 'start']);
+    await run(pgCtl, ['-D', data, '-l', path.join(dir, 'server.log'), '-w', 'start'], owner);
     return {
       url: `postgres://postgres@127.0.0.1:${port}/postgres`,
       async stop() {
         try {
-          await run(pgCtl, ['-D', data, '-m', 'immediate', '-w', 'stop']);
+          await run(pgCtl, ['-D', data, '-m', 'immediate', '-w', 'stop'], owner);
         } finally {
           await rm(dir, { recursive: true, force: true });
         }
@@ -310,5 +356,5 @@ function run(file: string, args: string[], options: SpawnOptions = {}): Promise<
 }
 
 if (process.argv[2] === SUPERVISE && process.argv[1] === fileURLToPath(import.meta.url)) {
-  void supervise(process.argv[3] ?? '');
+  void supervise(JSON.parse(process.argv[3] ?? '{}'));
 }

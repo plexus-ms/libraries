@@ -3,7 +3,7 @@
 // it, then tries an install that the unprivileged user cannot reach, and
 // prints what it saw as one JSON line for the test to judge.
 import { execFileSync } from 'node:child_process';
-import { existsSync, statSync } from 'node:fs';
+import { existsSync, readFileSync, statSync } from 'node:fs';
 import { mkdtemp, rm, symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -17,8 +17,8 @@ const server = await startPostgres({ major });
 let dataDirectory = '';
 try {
   dataDirectory = await query(server.url, 'show data_directory');
-  const backend = await query(server.url, 'select pg_backend_pid()');
-  seen.serverUser = execFileSync('ps', ['-o', 'user=', '-p', backend], { encoding: 'utf8' }).trim();
+  const postmaster = readFileSync(path.join(dataDirectory, 'postmaster.pid'), 'utf8').split('\n')[0] ?? '';
+  seen.serverUser = execFileSync('ps', ['-o', 'user=', '-p', postmaster], { encoding: 'utf8' }).trim();
   seen.directoryOwner = statSync(dataDirectory).uid;
   seen.query = await query(await createDatabase(server.url), 'select 1');
 } finally {
