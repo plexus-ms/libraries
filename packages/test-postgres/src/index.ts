@@ -9,9 +9,10 @@
 // postgresql.conf; the port, the address and the socket directory are the
 // package's, and a caller's setting of them is refused. It starts the server
 // with pg_ctl on a free port on 127.0.0.1, its socket in that directory, and
-// returns the URL of the `postgres` database. stop() shuts the server down at once and removes the directory.
-// A start that fails removes the directory too, and its error carries the end
-// of the server's log, where PostgreSQL says why.
+// returns the URL of the `postgres` database. stop() shuts the server down at
+// once and removes the directory. A start that fails removes the directory
+// too, and its error carries the end of the server's log, where PostgreSQL
+// says why.
 //
 // The cluster belongs to a supervisor, this file run as a detached Node
 // process, and not to the caller: the supervisor starts the cluster, reports
@@ -20,11 +21,12 @@
 // caller exits or is killed, SIGKILL included, which no exit handler sees.
 // Either way the supervisor shuts the server down and removes the directory,
 // and so it does on a SIGTERM, SIGINT or SIGHUP of its own; one that comes
-// during the start fails the start once the cluster is up and gone again. A SIGKILL of the
-// supervisor itself cannot be handled and leaves the server running.
-// It runs in a session of its own, so that a Ctrl-C meant for the tests does
-// not take it down before it has cleaned up. The caller may exit without
-// calling stop(): nothing of the server keeps its event loop alive.
+// during the start fails the start once the cluster is up and gone again. A
+// SIGKILL of the supervisor itself cannot be handled and leaves the server
+// running. It runs in a session of its own, so that a SIGKILL to the caller's
+// process group, as a runner may send to end a job, does not reach it. The
+// caller may exit without calling stop(): nothing of the server keeps its
+// event loop alive.
 //
 // So the package must stay a file of its own, external to any bundle: a
 // bundle that holds the caller's code too would run the caller again as the
