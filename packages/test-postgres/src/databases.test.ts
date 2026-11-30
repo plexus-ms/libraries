@@ -48,3 +48,15 @@ test('dropDatabase() drops the database its URL names, even with a session conne
   await lingering;
   assert.equal(await query(server.url, `select count(*) from pg_database where datname = '${nameOf(url)}'`), '0');
 });
+
+test('a name with a space and a double quote works as a template, and its URL drops it', async () => {
+  const name = 'odd "name" here';
+  await query(server.url, `create database "odd ""name"" here"`);
+  const url = new URL(server.url);
+  url.pathname = `/${encodeURIComponent(name)}`;
+  await query(url.toString(), "create table t (v text); insert into t values ('from the odd one')");
+  const copy = await createDatabase(server.url, { template: name });
+  assert.equal(await query(copy, 'select v from t'), 'from the odd one');
+  await dropDatabase(url.toString());
+  assert.equal(await query(server.url, `select count(*) from pg_database where datname = 'odd "name" here'`), '0');
+});
