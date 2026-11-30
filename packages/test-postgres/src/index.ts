@@ -18,7 +18,9 @@
 // its URL on its stdout, and waits for the end of its stdin, whose other end
 // the caller holds. stop() closes that end; so does the kernel when the
 // caller exits or is killed, SIGKILL included, which no exit handler sees.
-// Either way the supervisor shuts the server down and removes the directory.
+// Either way the supervisor shuts the server down and removes the directory,
+// and so it does on a SIGTERM, SIGINT or SIGHUP of its own. A SIGKILL of the
+// supervisor itself cannot be handled and leaves the server running.
 // It runs in a session of its own, so that a Ctrl-C meant for the tests does
 // not take it down before it has cleaned up. The caller may exit without
 // calling stop(): nothing of the server keeps its event loop alive.
@@ -182,16 +184,23 @@ function ownFile(): string {
 async function supervise({ bin, owner, settings }: { bin: string; owner?: Owner; settings: Settings }) {
   process.stdout.on('error', () => {});
   const report = (line: Report) => process.stdout.write(`${JSON.stringify(line)}\n`);
+  // The end of stdin or one of these signals asks for the stop; one that
+  // comes during the start is answered once the start is over.
+  const stopAsked = new Promise<void>((resolve) => {
+    process.stdin.on('end', resolve).on('error', resolve).resume();
+    for (const signal of ['SIGTERM', 'SIGINT', 'SIGHUP']) process.on(signal, () => resolve());
+  });
   let cluster: Cluster;
   try {
     cluster = await startCluster(bin, owner, settings);
   } catch (error) {
     report({ error: error instanceof Error ? error.message : String(error) });
     process.exitCode = 1;
+    process.stdin.destroy();
     return;
   }
   report({ url: cluster.url });
-  for await (const _ of process.stdin);
+  await stopAsked;
   try {
     await cluster.stop();
     report({ stopped: true });
