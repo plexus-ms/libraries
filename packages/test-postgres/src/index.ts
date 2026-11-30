@@ -10,6 +10,8 @@
 // package's. It starts the server with pg_ctl on a free port on 127.0.0.1,
 // its socket in that directory, and returns the URL of the `postgres`
 // database. stop() shuts the server down at once and removes the directory.
+// A start that fails removes the directory too, and its error carries the end
+// of the server's log, where PostgreSQL says why.
 //
 // The cluster belongs to a supervisor, this file run as a detached Node
 // process, and not to the caller: the supervisor starts the cluster, reports
@@ -66,7 +68,7 @@ import { type SpawnOptions, spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { once } from 'node:events';
 import { accessSync, constants, readFileSync } from 'node:fs';
-import { appendFile, chown, mkdtemp, rm } from 'node:fs/promises';
+import { appendFile, chown, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { createServer, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -253,7 +255,13 @@ async function startCluster(bin: string, owner: Owner | undefined, settings: Set
       path.join(data, 'postgresql.conf'),
       configuration({ fsync: 'off', ...settings, port, listen_addresses: '127.0.0.1', unix_socket_directories: dir }),
     );
-    await run(pgCtl, ['-D', data, '-l', path.join(dir, 'server.log'), '-w', 'start'], owner);
+    const log = path.join(dir, 'server.log');
+    await run(pgCtl, ['-D', data, '-l', log, '-w', 'start'], owner).catch(async (error: Error) => {
+      // pg_ctl says only that the server did not start; why is in the log,
+      // which goes with the directory.
+      const tail = (await readFile(log, 'utf8').catch(() => '')).trim().split('\n').slice(-20).join('\n');
+      throw new Error(`${error.message}\nThe end of server.log:\n${tail}`);
+    });
     return {
       url: `postgres://postgres@127.0.0.1:${port}/postgres`,
       async stop() {
