@@ -4,10 +4,12 @@
 // startPostgres() initialises a cluster in a new temporary directory with
 // initdb, owned by the postgres role with trust authentication, UTF-8 with
 // the builtin C.UTF-8 locale so that text sorts and cases alike on every
-// machine, and without fsync, since the data lives for one run. It starts the
-// server with pg_ctl on a free port on 127.0.0.1, its socket in that
-// directory, and returns the URL of the `postgres` database. stop() shuts the
-// server down at once and removes the directory.
+// machine, and without fsync, since the data lives for one run. The caller's
+// settings, such as max_connections for many test workers, go into its
+// postgresql.conf; the port, the address and the socket directory are the
+// package's. It starts the server with pg_ctl on a free port on 127.0.0.1,
+// its socket in that directory, and returns the URL of the `postgres`
+// database. stop() shuts the server down at once and removes the directory.
 //
 // The cluster belongs to a supervisor, this file run as a detached Node
 // process, and not to the caller: the supervisor starts the cluster, reports
@@ -63,6 +65,8 @@ import { fileURLToPath } from 'node:url';
 export interface StartOptions {
   /** The major version the server must have, as in 18. */
   major: number;
+  /** Server parameters for postgresql.conf, as in `{ max_connections: 400 }`. */
+  settings?: Record<string, string | number>;
 }
 
 export interface Postgres {
@@ -91,7 +95,7 @@ export async function startPostgres(options: StartOptions): Promise<Postgres> {
   }
   const supervisor = spawn(
     process.execPath,
-    [fileURLToPath(import.meta.url), SUPERVISE, JSON.stringify({ bin, owner })],
+    [fileURLToPath(import.meta.url), SUPERVISE, JSON.stringify({ bin, owner, settings: options.settings ?? {} })],
     {
       detached: true,
       stdio: ['pipe', 'pipe', 'ignore'],
@@ -139,12 +143,12 @@ const SUPERVISE = '--supervise';
 // The supervisor: this file run on its own with SUPERVISE and the install's
 // directory and owner. It starts the cluster and reports its URL, then waits
 // for the end of its stdin, and stops the cluster and removes its directory.
-async function supervise({ bin, owner }: { bin: string; owner?: Owner }) {
+async function supervise({ bin, owner, settings }: { bin: string; owner?: Owner; settings: Settings }) {
   process.stdout.on('error', () => {});
   const report = (line: Report) => process.stdout.write(`${JSON.stringify(line)}\n`);
   let cluster: Cluster;
   try {
-    cluster = await startCluster(bin, owner);
+    cluster = await startCluster(bin, owner, settings);
   } catch (error) {
     report({ error: error instanceof Error ? error.message : String(error) });
     process.exitCode = 1;
@@ -186,7 +190,7 @@ interface Cluster {
   stop(): Promise<void>;
 }
 
-async function startCluster(bin: string, owner: Owner | undefined): Promise<Cluster> {
+async function startCluster(bin: string, owner: Owner | undefined, settings: Settings): Promise<Cluster> {
   const dir = await mkdtemp(path.join(tmpdir(), 'test-postgres-'));
   if (owner) await chown(dir, owner.uid, owner.gid);
   const data = path.join(dir, 'data');
@@ -213,7 +217,7 @@ async function startCluster(bin: string, owner: Owner | undefined): Promise<Clus
     );
     await appendFile(
       path.join(data, 'postgresql.conf'),
-      configuration({ port, listen_addresses: '127.0.0.1', unix_socket_directories: dir, fsync: 'off' }),
+      configuration({ fsync: 'off', ...settings, port, listen_addresses: '127.0.0.1', unix_socket_directories: dir }),
     );
     await run(pgCtl, ['-D', data, '-l', path.join(dir, 'server.log'), '-w', 'start'], owner);
     return {
@@ -313,10 +317,18 @@ function isExecutable(file: string): boolean {
   }
 }
 
-// Lines for postgresql.conf, where a later line wins over the defaults above it.
-function configuration(settings: Record<string, string | number>): string {
+type Settings = Record<string, string | number>;
+
+// Lines for postgresql.conf, where a later line wins over the defaults above
+// it: no shell and no command line sees a value.
+function configuration(settings: Settings): string {
   return Object.entries(settings)
-    .map(([name, value]) => `${name} = '${String(value).replaceAll("'", "''")}'\n`)
+    .map(([name, value]) => {
+      if (!/^[a-z_][a-z0-9_.]*$/i.test(name) || /[\r\n]/.test(String(value))) {
+        throw new Error(`Not a server setting: ${name} = ${value}`);
+      }
+      return `${name} = '${String(value).replaceAll("'", "''")}'\n`;
+    })
     .join('');
 }
 
