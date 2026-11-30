@@ -32,7 +32,10 @@
 // nearest package.json names another package). The supervisor is marked by
 // the environment variable PLEXUS_TEST_POSTGRES_SUPERVISOR, which the package
 // sets on it, and not by its command line, which a bundle may change; a
-// process so marked refuses to start another server.
+// process so marked refuses to start another server. A bundle placed inside
+// the package's own directory gets past the own-file check; its supervisor
+// lets the bundled caller run first, and when that caller is refused it
+// reports the refusal and starts nothing.
 //
 // createDatabase() makes a database of its own for each caller, so that test
 // files running in parallel share no state: an empty one, or a copy of a
@@ -72,7 +75,7 @@
 import { type SpawnOptions, spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { once } from 'node:events';
-import { accessSync, constants, readFileSync } from 'node:fs';
+import { accessSync, constants, readFileSync, writeSync } from 'node:fs';
 import { appendFile, chown, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { createServer, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -95,7 +98,13 @@ export interface Postgres {
 }
 
 export async function startPostgres(options: StartOptions): Promise<Postgres> {
-  if (process.env[SUPERVISOR] !== undefined) throw new Error(BUNDLED);
+  if (process.env[SUPERVISOR] !== undefined) {
+    // A supervisor whose file holds a caller too, a bundle the own-file check
+    // let through: its own caller hears why before this process dies of it.
+    if (supervising && !refused) writeSync(1, `${JSON.stringify({ error: BUNDLED })}\n`);
+    refused = true;
+    throw new Error(BUNDLED);
+  }
   const file = ownFile();
   const settings = checkSettings(options.settings ?? {});
   const bin = findInstall(options.major);
@@ -191,7 +200,19 @@ function ownFile(): string {
 
 // The supervisor: this file run on its own, marked by SUPERVISOR. It starts the cluster and reports its URL, then waits
 // for the end of its stdin, and stops the cluster and removes its directory.
+// Whether this process is a supervisor, and whether a startPostgres() in it
+// refused to start.
+let supervising = false;
+let refused = false;
+
 async function supervise({ bin, owner, settings }: { bin: string; owner?: Owner; settings: Settings }) {
+  supervising = true;
+  // A caller bundled into this file runs now, before anything is created.
+  await new Promise((resolve) => setImmediate(resolve));
+  if (refused) {
+    process.exitCode = 1;
+    return;
+  }
   process.stdout.on('error', () => {});
   const report = (line: Report) => process.stdout.write(`${JSON.stringify(line)}\n`);
   // The end of stdin or one of these signals asks for the stop. One that
