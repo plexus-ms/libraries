@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { askedMajor } from './fixtures/psql.ts';
+import { startPostgres } from './index.ts';
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 const processesNaming = (text: string) =>
@@ -62,5 +63,26 @@ test('bundled into the file of its caller it refuses to start, and starts nothin
     for (const pid of processesNaming(clusters)) process.kill(pid, 'SIGQUIT');
     for (let i = 0; i < 50 && processesNaming(clusters).length > 0; i++) await sleep(100);
     await rm(app, { recursive: true, force: true });
+  }
+});
+
+test('a process the package marked as a supervisor refuses to start another server', async () => {
+  const clusters = await mkdtemp(path.join(tmpdir(), 'test-postgres-marked-'));
+  const original = process.env.TMPDIR;
+  process.env.TMPDIR = clusters;
+  process.env.PLEXUS_TEST_POSTGRES_SUPERVISOR = '{}';
+  try {
+    // A server that starts anyway is stopped, and the test fails on the missing rejection.
+    const started = startPostgres({ major: askedMajor() }).then(async (server) => {
+      await server.stop();
+      return server;
+    });
+    await assert.rejects(started, /bundled/);
+    assert.deepEqual(await readdir(clusters), [], 'nothing was started');
+  } finally {
+    delete process.env.PLEXUS_TEST_POSTGRES_SUPERVISOR;
+    if (original === undefined) delete process.env.TMPDIR;
+    else process.env.TMPDIR = original;
+    await rm(clusters, { recursive: true, force: true });
   }
 });
