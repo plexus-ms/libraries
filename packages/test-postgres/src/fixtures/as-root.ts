@@ -1,0 +1,47 @@
+// The root case, run by root.test.ts as root: directly where the tests run
+// as root, in a container elsewhere. It starts a server, uses it and stops
+// it, then tries an install that the unprivileged user cannot reach, and
+// prints what it saw as one JSON line for the test to judge.
+import { execFileSync } from 'node:child_process';
+import { existsSync, statSync } from 'node:fs';
+import { mkdtemp, rm, symlink } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { createDatabase, startPostgres } from '../index.ts';
+import { askedMajor, query } from './psql.ts';
+
+const major = askedMajor();
+const seen: Record<string, unknown> = { uid: process.getuid?.() };
+
+const server = await startPostgres({ major });
+let dataDirectory = '';
+try {
+  dataDirectory = await query(server.url, 'show data_directory');
+  const backend = await query(server.url, 'select pg_backend_pid()');
+  seen.serverUser = execFileSync('ps', ['-o', 'user=', '-p', backend], { encoding: 'utf8' }).trim();
+  seen.directoryOwner = statSync(dataDirectory).uid;
+  seen.query = await query(await createDatabase(server.url), 'select 1');
+} finally {
+  await server.stop();
+}
+seen.removed = !existsSync(path.dirname(dataDirectory));
+
+// The same install behind a directory that only root may enter, as an
+// install under /root is.
+const hidden = await mkdtemp(path.join(tmpdir(), 'test-postgres-hidden-'));
+for (const tool of ['initdb', 'pg_ctl', 'postgres', 'psql']) {
+  const target = execFileSync('sh', ['-c', `command -v ${tool}`], { encoding: 'utf8' }).trim();
+  await symlink(target, path.join(hidden, tool));
+}
+process.env.PATH = `${hidden}${path.delimiter}${process.env.PATH}`;
+try {
+  const unexpected = await startPostgres({ major });
+  await unexpected.stop();
+  seen.unreachable = 'started';
+} catch (error) {
+  seen.unreachable = error instanceof Error ? error.message : String(error);
+} finally {
+  await rm(hidden, { recursive: true, force: true });
+}
+
+console.log(JSON.stringify(seen));
