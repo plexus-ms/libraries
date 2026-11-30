@@ -53,3 +53,23 @@ test('a start that fails says what PostgreSQL said, and leaves no directory', as
   assert.match(error?.message ?? 'it started', /invalid value for parameter "max_connections"/);
   assert.deepEqual(left, []);
 });
+
+test('settings the package sets itself, odd names, and values that are not a string or a number are refused', async () => {
+  const refused: Record<string, unknown>[] = [
+    { port: 5432 },
+    { listen_addresses: '*' },
+    { unix_socket_directories: '/tmp' },
+    { cluster_name: undefined },
+    { cluster_name: true },
+    { cluster_name: ['a'] },
+    { 'cluster name': 'a' },
+    { cluster_name: 'a\nport = 1' },
+  ];
+  for (const settings of refused) {
+    const { error, left } = await startThatFails(() =>
+      startPostgres({ major: askedMajor(), settings: settings as Record<string, string> }),
+    );
+    assert.match(error?.message ?? `it started with ${JSON.stringify(settings)}`, /setting/);
+    assert.deepEqual(left, []);
+  }
+});
