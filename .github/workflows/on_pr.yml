@@ -1,7 +1,7 @@
 name: on_pr
 
 # Generated from plexus-ms/tooling, templates/repo-turbo: edit the template, never this file.
-# A package repo's pull-request mount, check and the changeset guard (§ 5 PLX-Delivery).
+# A package repo's pull-request mount, the test job and the changeset guard (§ 5 PLX-Delivery).
 
 on:
   pull_request:
@@ -14,11 +14,13 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  check:
-    uses: plexus-ms/tooling/.github/workflows/_check.yml@0.133.0
+  test:
+    uses: plexus-ms/tooling/.github/workflows/_check.yml@0.134.1
     with:
       strategy: ${{ vars.CI_STRATEGY || 'github' }}
-      tasks: verify
+      tasks: test
+    secrets:
+      op-service-account-token: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
 
   changeset-status:
     # `changeset version` consumed the release branch's changesets, and the bot's branches get theirs from the
@@ -35,7 +37,7 @@ jobs:
 
   changeset:
     if: ${{ startsWith(github.head_ref, 'renovate/') }}
-    uses: plexus-ms/tooling/.github/workflows/_changeset.yml@0.133.0
+    uses: plexus-ms/tooling/.github/workflows/_changeset.yml@0.134.1
     with:
       gh-client-id: ${{ vars.GH_CLIENT_ID }}
       strategy: ${{ vars.CI_STRATEGY || 'github' }}
