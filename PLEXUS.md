@@ -8,7 +8,7 @@ private_packages_scope: ''
 publishes_packages: true
 tenant: plexus-ms
 update_max_age: 7
-postgres: ""
+postgres: "18.6"
 turbo_cache_host: ""
 ---
 
