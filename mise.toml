@@ -8,8 +8,9 @@ node = "24"
 hk = "latest"
 # The plx pins are written with each Plexus version, never by the update bot (§ 1 PLX-Updates);
 # allow_low_downloads only waives npm's young-package heuristics.
-"npm:@plexus-ms/cli" = { version = "0.133.0", allow_low_downloads = true }
-# The server @plexus-ms/test-postgres starts in its own tests; PLX_POSTGRES_MAJOR below names its major.
+"npm:@plexus-ms/cli" = { version = "0.137.0", allow_low_downloads = true }
+"npm:@plexus-ms/cli-ci" = { version = "0.137.0", allow_low_downloads = true }
+# The database of test and e2e: a real server from a binary, never a container or an emulation.
 "conda:postgresql" = "18.6"
 
 [settings]
@@ -23,8 +24,10 @@ postinstall = "if command -v hk >/dev/null; then hk install --mise; fi && npx co
 
 [env]
 _.path = ["{{config_root}}/node_modules/.bin"]
-# The major the tests ask the server for: that of the conda:postgresql pin, which a wrong one fails.
-# Declared in turbo.json, so a new major runs the tests again.
+PLX_TURBO_CACHE_HOST = ""
+# Turbo hashes these where a turbo.json declares them: the platform on an app's build only, and never in the
+# root's env or globalEnv, which would move the hash of every task; the major in the root's env of test and e2e.
+PLX_PLATFORM = "{{ os() }}-{{ arch() }}"
 PLX_POSTGRES_MAJOR = "18"
 
 [tasks.dev]
@@ -45,16 +48,68 @@ if [ -n "${usage_name:-}" ]; then
   [ ! -f "packages/$usage_name/package.json" ] || dir=packages/$usage_name
   [ -n "$dir" ] || { echo "build: no package $usage_name under packages/" >&2; exit 1; }
 fi
-turbo run build ${dir:+--filter="{./$dir}..."}
+./turbow trusted run build ${dir:+--filter="{./$dir}..."}
 '''
 
-[tasks.verify]
-description = "Perform all steps that verify code quality"
-usage = 'arg "[name]" help="Package to verify, by its directory name under packages/ (e.g. my-package, defaults to all)"'
-run = [
-    'mise run check ${usage_name:+"$usage_name"}',
-    'mise run test ${usage_name:+"$usage_name"}',
-]
+[tasks.check]
+depends = ["install"]
+description = "Run every static check, executing no test: lint (Biome) and the contracts' checks (plx doctor), repo-wide, then each project's check script"
+usage = 'arg "[name]" help="Package to check, by its directory name under packages/ (e.g. my-package, defaults to all)"'
+run = '''
+dir=
+if [ -n "${usage_name:-}" ]; then
+  case $usage_name in
+    */* | . | ..) echo "check: $usage_name is not a directory name under packages/" >&2; exit 1 ;;
+  esac
+  [ ! -f "packages/$usage_name/package.json" ] || dir=packages/$usage_name
+  [ -n "$dir" ] || { echo "check: no package $usage_name under packages/" >&2; exit 1; }
+fi
+mise run lint
+plx doctor
+./turbow shared+builds run check ${dir:+--filter="{./$dir}..."}
+'''
+
+[tasks.test]
+depends = ["install"]
+description = "Run check, then every test that lives beside the code; no built app is needed"
+usage = 'arg "[name]" help="Package to test, by its directory name under packages/ (e.g. my-package, defaults to all)"'
+run = '''
+dir=
+if [ -n "${usage_name:-}" ]; then
+  case $usage_name in
+    */* | . | ..) echo "test: $usage_name is not a directory name under packages/" >&2; exit 1 ;;
+  esac
+  [ ! -f "packages/$usage_name/package.json" ] || dir=packages/$usage_name
+  [ -n "$dir" ] || { echo "test: no package $usage_name under packages/" >&2; exit 1; }
+fi
+mise run check ${usage_name:+"$usage_name"}
+./turbow shared+builds run test ${dir:+--filter="{./$dir}..."}
+'''
+
+[tasks.e2e]
+depends = ["install"]
+description = "Run the end-to-end suites, after the workspace packages they depend on are built; it neither checks nor tests"
+usage = 'arg "[name]" help="Package to e2e, by its directory name under packages/ (e.g. my-package, defaults to all)"'
+# A name selects the project and the projects that depend on it, since a suite is a package that depends on its app.
+run = '''
+dir=
+if [ -n "${usage_name:-}" ]; then
+  case $usage_name in
+    */* | . | ..) echo "e2e: $usage_name is not a directory name under packages/" >&2; exit 1 ;;
+  esac
+  [ ! -f "packages/$usage_name/package.json" ] || dir=packages/$usage_name
+  [ -n "$dir" ] || { echo "e2e: no package $usage_name under packages/" >&2; exit 1; }
+fi
+./turbow trusted run e2e ${dir:+--filter="...{./$dir}"}
+'''
+
+[tasks.publish]
+depends = ["install"]
+description = "Publish the packages that carry a pending release: changeset publish; a name is accepted and ignored, it applies to every package"
+usage = 'arg "[name]" hide=#true'
+# What a package repo publishes is its packages, as they were built: this task builds nothing itself, so `build` runs
+# before it.
+run = 'pnpm exec changeset publish'
 
 [tasks.install]
 description = "Install and wire up project dependencies"
@@ -72,37 +127,3 @@ arg "<paths>" var=#true default="." help="Files or directories to lint (defaults
 '''
 # usage shell-quotes var-arg values, so re-parse them via eval instead of bare expansion.
 run = 'eval "set -- $usage_paths"; biome check ${usage_write:+--write} --no-errors-on-unmatched "$@"'
-
-[tasks.check]
-depends = ["install"]
-description = "Run static checks on the codebase: lint and the contracts' checks (plx doctor), repo-wide, then each project's check script"
-usage = 'arg "[name]" help="Package to check, by its directory name under packages/ (e.g. my-package, defaults to all)"'
-run = '''
-dir=
-if [ -n "${usage_name:-}" ]; then
-  case $usage_name in
-    */* | . | ..) echo "check: $usage_name is not a directory name under packages/" >&2; exit 1 ;;
-  esac
-  [ ! -f "packages/$usage_name/package.json" ] || dir=packages/$usage_name
-  [ -n "$dir" ] || { echo "check: no package $usage_name under packages/" >&2; exit 1; }
-fi
-mise run lint
-plx doctor
-turbo run check ${dir:+--filter="{./$dir}..."}
-'''
-
-[tasks.test]
-depends = ["install"]
-description = "Run tests on the codebase"
-usage = 'arg "[name]" help="Package to test, by its directory name under packages/ (e.g. my-package, defaults to all)"'
-run = '''
-dir=
-if [ -n "${usage_name:-}" ]; then
-  case $usage_name in
-    */* | . | ..) echo "test: $usage_name is not a directory name under packages/" >&2; exit 1 ;;
-  esac
-  [ ! -f "packages/$usage_name/package.json" ] || dir=packages/$usage_name
-  [ -n "$dir" ] || { echo "test: no package $usage_name under packages/" >&2; exit 1; }
-fi
-turbo run test ${dir:+--filter="{./$dir}..."}
-'''
