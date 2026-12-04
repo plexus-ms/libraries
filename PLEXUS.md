@@ -1,5 +1,5 @@
 ---
-version: 0.133.0
+version: 0.137.0
 templates: [repo-turbo, updates]
 ci_strategy: github
 package_registry: npm
@@ -8,6 +8,8 @@ private_packages_scope: ''
 publishes_packages: true
 tenant: plexus-ms
 update_max_age: 7
+postgres: ""
+turbo_cache_host: ""
 ---
 
 - The `@plexus-ms/*` libraries: tenant-neutral methodology for the web/Node/TypeScript world on its own semver, versioned by changesets and published through trusted publishing (§ 5 PLX-Delivery); `plx` and `@plexus-ms/lib` live in `tooling` and carry the Plexus version (§ 1.5 PLX).

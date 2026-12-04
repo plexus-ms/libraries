@@ -3,17 +3,36 @@
   "tasks": {
     "build": {
       "dependsOn": ["^build"],
-      "inputs": ["$TURBO_DEFAULT$", "!**/{README,AGENTS,PLEXUS}.md", "!docs/**", "!docker/compose*.yaml"],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "!**/{README,AGENTS,PLEXUS}.md",
+        "!docs/**",
+        "!docker/compose*.yaml",
+        "!**/*.{test,spec}.*",
+        "!**/{__tests__,__snapshots__}/**",
+        "!tests/**",
+        "!{vitest,playwright,jest}*.config.*"
+      ],
       "outputs": ["dist/**"]
     },
+    // A package repo builds its packages, so there a check or a test waits for the builds it reads. An app repo's
+    // packages export their source, so these two read no build, wait for none, and the shared cache holds no build
+    // output; each depends on its project's transit instead, which carries the hashes of what the project imports, so
+    // that a change to a package runs them again in every project that imports it, and no check waits for another.
     "check": {
       "dependsOn": ["^build"],
       "inputs": ["$TURBO_DEFAULT$", "!**/{README,AGENTS,PLEXUS}.md", "!docs/**", "!docker/compose*.yaml"]
     },
     "test": {
-      "dependsOn": ["build"],
+      "dependsOn": ["^build"],
       "inputs": ["$TURBO_DEFAULT$", "!**/{README,AGENTS,PLEXUS}.md", "!docs/**"],
-      "passThroughEnv": ["CI", "DATABASE_URL", "E2E_*", "PLAYWRIGHT_*", "PW_TEST_*"]
+      // CI is passed through, never hashed: a pass on a developer's machine counts in CI, so no test may change what it tests by CI.
+      "passThroughEnv": ["CI"]
+    },
+    "e2e": {
+      "dependsOn": ["^build"],
+      "inputs": ["$TURBO_DEFAULT$", "!**/{README,AGENTS,PLEXUS}.md", "!docs/**"],
+      "passThroughEnv": ["CI", "PLAYWRIGHT_BROWSERS_PATH"]
     },
     "dev": {
       "cache": false,
