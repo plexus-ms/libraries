@@ -7,7 +7,6 @@
         "$TURBO_DEFAULT$",
         "!**/{README,AGENTS,PLEXUS}.md",
         "!docs/**",
-        "!docker/compose*.yaml",
         "!**/*.{test,spec}.*",
         "!**/{__tests__,__snapshots__}/**",
         "!tests/**",
@@ -21,7 +20,7 @@
     // that a change to a package runs them again in every project that imports it, and no check waits for another.
     "check": {
       "dependsOn": ["^build"],
-      "inputs": ["$TURBO_DEFAULT$", "!**/{README,AGENTS,PLEXUS}.md", "!docs/**", "!docker/compose*.yaml"]
+      "inputs": ["$TURBO_DEFAULT$", "!**/{README,AGENTS,PLEXUS}.md", "!docs/**"]
     },
     "test": {
       "dependsOn": ["^build"],
