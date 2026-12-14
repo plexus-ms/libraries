@@ -1,11 +1,11 @@
 {
   "name": "plexus-ms",
   "private": true,
-  "packageManager": "pnpm@12.26.0",
+  "packageManager": "pnpm@12.29.0",
   "devDependencies": {
     "@biomejs/biome": "2.6.10",
     "@changesets/cli": "^3.1.0",
     "@plexus-ms/config": "workspace:*",
-    "turbo": "^2.11.13"
+    "turbo": "^2.11.14"
   }
 }
